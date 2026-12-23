@@ -4,7 +4,13 @@
 > 格式：
 >
 > ```
-> ### 此次修复的标题
+> ### 适配 FinaSU v2.1.1（紧急：ioctl 编号恢复 + mark/unmark API）
+时间：20261223
+修复内容及改动：1. CI `ksu_ref` 默认由 `v2.0.2` 升到 `v2.1.1`，构建所用 FinaSU 内核源码随之更新（v2.1.1 相对 v2.0.2 只改了 `kernel/hook/setuid_hook.c`）；2. 该改动把 `ksu_set_task_tracepoint_flag()`/`ksu_clear_task_tracepoint_flag_if_needed()` 换成 `ksu_mark_task(current, true)`/`ksu_unmark_current()`；3. v2.1.1 恢复上游 KernelSU ioctl 编号：UID 策略快照 24、变更通知 25、fastbootd 救援 23（2.0.2–2.1.0 的驱动虽然上报 uapi 7，但这两个接口返回 ENOTTY；FinaSU 旧编号 34–36 不再支持）；4. uapi 仍为 7，内嵌 ksud 为 2.1.1，管理器必须同步升到 v2.1.1 APK（`FinaSU_v2.1.1_33448-release.apk`）。
+测试结果：触发 run124（`kernel_ref=inline-exp-su-uid2000`，Inline 后端）验证编译与 v01–v04 gate；实机验证待刷入（开机 / su / SUSFS 路径隐藏 / 管理器 33448-7 识别）。
+影响范围：仅此后构建的包；已刷 Boot 不受影响。管理器与驱动必须成对升级（2.1.1 管理器 + 2.1.1 驱动），混用旧驱动会提示需要新内核或 ioctl 不可用。
+
+### 此次修复的标题
 > 时间：XXXXYYZZ
 > 修复内容及改动：1.XXXX
 > 测试结果：在XXX条件下，XXXX
