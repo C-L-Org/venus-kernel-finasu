@@ -458,41 +458,6 @@ print("selinux_hide.c: status_lock/status_page remapped to selinux_state.ss->*")
 SIHEOF
 fi
 fi
-echo "=== [SUSFS] step 4f-dev: guard FinaSU dev's new selinux_state global-layout branch ==="
-# FinaSU dev（fcd41310 之后）的 compat/legacy.mk 新增了一个分支：
-#   ifeq ($(shell grep -qw selinux_state $(ksu-selinux-dir)/include/security.h && echo y),)
-# 后面用四项 probe 检查「policydb/policy_rwlock/latest_granting/sel_mutex 直接定义在
-# ss/services.c 里」的 global SELinux 布局（4.14 那类老树），不匹配就 $(error ...)。
-# 但 5.4 树的 include/security.h 也有 selinux_state（extern），会误入该分支，
-# 然后因 global-layout 的 4 项 probe 不成立而硬失败：
-#   "Unsupported global SELinux policy layout"。
-# 这里把第一行的条件补上同样 4 项 global-layout probe；5.4 因此回落到后面的
-# else ifeq (policy_mutex/policy_rwlock) legacy 分支（与 v2.3.0 相同）。
-LEGACY_MK="KernelSU/kernel/compat/legacy.mk"
-if [ -f "$LEGACY_MK" ] && ! grep -q ksu54_susfs_global_layout_guard "$LEGACY_MK" \
-   && grep -q 'grep -qw selinux_state $(ksu-selinux-dir)/include/security.h' "$LEGACY_MK"; then
-python3 - <<'K54DEVEOF'
-import io
-import sys
-p = "KernelSU/kernel/compat/legacy.mk"
-s = io.open(p, encoding="utf-8").read()
-old = "ifeq ($(shell grep -qw selinux_state $(ksu-selinux-dir)/include/security.h && echo y),)"
-if s.count(old) != 1:
-    sys.exit("ksu54-4f-dev: selinux_state probe count=%d (expected 1)" % s.count(old))
-new = ("# ksu54_susfs_global_layout_guard: 5.4's include/security.h also declares\n"
-       "# selinux_state (extern), so require the whole global layout probe to match.\n"
-       "ifeq ($(shell grep -qw selinux_state $(ksu-selinux-dir)/include/security.h && \\\n"
-       "  grep -Eq '^struct[[:space:]]+policydb[[:space:]]+policydb[[:space:]]*;' $(ksu-selinux-dir)/ss/services.c && \\\n"
-       "  grep -Eq '^(static[[:space:]]+)?DEFINE_RWLOCK[[:space:]]*\\([[:space:]]*policy_rwlock[[:space:]]*\\)[[:space:]]*;' $(ksu-selinux-dir)/ss/services.c && \\\n"
-       "  grep -Eq '^(static[[:space:]]+)?u32[[:space:]]+latest_granting[[:space:]]*;' $(ksu-selinux-dir)/ss/services.c && \\\n"
-       "  grep -Eq '^(static[[:space:]]+)?DEFINE_MUTEX[[:space:]]*\\([[:space:]]*sel_mutex[[:space:]]*\\)[[:space:]]*;' $(ksu-selinux-dir)/selinuxfs.c && echo y),)")
-s = s.replace(old, new, 1)
-io.open(p, "w", encoding="utf-8").write(s)
-print("legacy.mk: selinux_state global-layout probe guarded (5.4 falls back to legacy branch)")
-K54DEVEOF
-else
-  echo "step 4f-dev: legacy.mk already guarded or probe not present, skipping"
-fi
 echo "=== [SUSFS] step4g: native-type oracle filter (snapshot pre-KSU policy types) ==="
 # 春秋/DirtySepolicy 的 context oracle 探测：KSU 注入的 type（含随机化后的 ksu_file、ksu 域）
 # 在原生 policy 里根本不存在 -> 三个 write 入口一律按"不存在"返回 -EINVAL。
