@@ -6,7 +6,7 @@
 >
 > ⚠️刷机风险自负，你应该知道你在做什么
 
-**最新稳定版：`ak3-susfs-22`** —— FinaSU **v2.0.2** + **Inline 后端转正** + **SUSFS 路径隐藏修复（v04）** + 充电/稳定性修复（2026-12-12）
+**最新稳定版：`ak3-susfs-22`** —— FinaSU **v2.1.1**（run124，恢复上游 ioctl 23/24/25）+ **Inline 后端** + **SUSFS 路径隐藏修复（v04）** + 充电/稳定性修复（2026-12-23）
 
 > 📝 **更新日志只有一个地方：[FixedInfo.md](FixedInfo.md)**（标题 / 时间 / 修复内容及改动 / 测试结果 / 影响范围）。
 > README 只描述「现在是什么样」，每次改了什么、实测结论如何，一律写进 FixedInfo.md，不再往 README 里堆历史。
@@ -24,7 +24,7 @@
 | Android | 广泛兼容澎湃和类原生 |
 | 工具链 | ZyCromerZ Clang 14.0.6 |
 | 内核类型 | **非 GKI**，vendor 树 |
-| Root | FinaSU **v2.0.2**（ak3-susfs-21 起默认 **Inline** 后端） |
+| Root | FinaSU **v2.1.1**（ak3-susfs-22 起；**Inline** 后端） |
 | SUSFS | **v2.4.0**（上游 pin `ec03d0c`，SELinux native hooks） |
 
 ---

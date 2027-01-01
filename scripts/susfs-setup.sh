@@ -360,6 +360,19 @@ fi
 echo "=== [SUSFS] step 4e: selinux_hide backport - reuse 5.4 in-kernel SELinux services ==="
 SIH="$SUDIR/feature/selinux_hide.c"
 if [ -f "$SIH" ] && ! grep -q ksu54_selinux_hide_54 "$SIH"; then
+# FinaSU v2.3.0 起 selinux_hide.c 完全重写（走 SUSFS 2.4 内核侧 hide，
+# KSU_SELINUX_HIDE_RUNTIME 只在「原生 selinuxfs 钩子」时才开），旧的后移
+# 锚点与 5.7+ policydb/sidtab 内部件全部不存在。此时只做 5.4 字段重映射：
+# 5.4 的 status_lock/status_page 挂在 selinux_state.ss 下。
+if grep -q 'sidtab_destroy(backup->sidtab)' "$SIH" 2>/dev/null; then
+  if grep -q "selinux_state.status_lock" "$SIH"; then
+    sed -i 's/selinux_state\.status_lock/selinux_state.ss->status_lock/g; s/selinux_state\.status_page/selinux_state.ss->status_page/g' "$SIH"
+    echo "selinux_hide.c: v2.3.0-style; remapped status_lock/status_page to selinux_state.ss->*"
+  else
+    echo "selinux_hide.c: v2.3.0-style; no status_lock remap needed"
+  fi
+  echo "/* ksu54_selinux_hide_54: v2.3.0+ selinux_hide skipped (SUSFS 2.4 kernel-side hide) */" >> "$SIH"
+else
 python3 - <<'SIHEOF'
 import io, sys
 
@@ -444,11 +457,18 @@ print("selinux_hide.c: 5.4 backport applied (reuse in-kernel selinux services)")
 print("selinux_hide.c: status_lock/status_page remapped to selinux_state.ss->*")
 SIHEOF
 fi
+fi
 echo "=== [SUSFS] step4g: native-type oracle filter (snapshot pre-KSU policy types) ==="
 # 春秋/DirtySepolicy 的 context oracle 探测：KSU 注入的 type（含随机化后的 ksu_file、ksu 域）
 # 在原生 policy 里根本不存在 -> 三个 write 入口一律按"不存在"返回 -EINVAL。
 # 快照必须在 KSU 注入规则之前完成，所以在 apply_kernelsu_rules() 开头调用；snapshot
 # 失败时自动退回关键词黑名单（fail-safe），不会静默失效。
+# FinaSU v2.3.0 起 selinux_hide 走 SUSFS 2.4 内核侧 hide（services.c 的
+# susfs_is_sus_type_rcu / susfs_spoof_avd_allowed_rcu），运行时 hook 不会安装，
+# 本过滤已无意义，跳过。
+if grep -q 'KSU_SELINUX_HIDE_RUNTIME' "$SIH" 2>/dev/null; then
+  echo "step4g: v2.3.0+ (SUSFS 2.4 kernel-side type hide), oracle filter skipped"
+else
 python3 - <<'K54EOF'
 import io
 import sys
@@ -841,6 +861,7 @@ print("selinux_hide.c: ctx-write log =", h.count("ksu54: ctx-write"),
 print("braces rules.c:", r.count("{") - r.count("}"),
       "| hide.c:", h.count("{") - h.count("}"))
 K54EOF
+fi
 
 echo "=== [SUSFS] step 5: 5.4 has no seccomp syscall cache (added in 5.9) ==="
 SCC="$SUDIR/infra/seccomp_cache.c"

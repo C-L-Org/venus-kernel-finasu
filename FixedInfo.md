@@ -1,6 +1,13 @@
 # 更新日志-修复方案-测试结果汇总
 
 > 本文件是**唯一的更新日志场地**：以后每次修复 / 改动 / 实测结论都按下面的格式**加到最前面**（最新的在最上面，倒序），README 不再记录历史。
+
+### 适配 FinaSU v2.3.0（大改：SUSFS 2.4 内核侧 hide + 5.4 legacy 兼容层）
+时间：20270101
+修复内容及改动：1. CI `ksu_ref` 默认由 `v2.1.1` 升到 `v2.3.0`（v2.3.0 相对 v2.1.1 共 45 个 commit，内核侧约 45 个文件）；2. v2.3.0 自带 `kernel/compat/legacy.mk` + `kernel/compat/{selinux_policy,root_mount,fsnotify,task_work,uaccess,compiler}.h` 的 4.19/5.4 legacy 兼容层，`KSU_SELINUX_HIDE_RUNTIME` 仅在「原生 selinuxfs 钩子」时启用；我们的内核树（SUSFS 2.4.0 打补丁）会走 `KSU_SUSFS_HAS_SELINUX_HOOKS=1` 分支，selinux 隐藏交给内核侧 `fs/susfs.c` 的 `susfs_add_sus_type` + `security/selinux/ss/services.c` 的 `susfs_is_sus_type_rcu`/`susfs_spoof_avd_allowed_rcu`；3. 因此 `scripts/susfs-setup.sh` 两处按版本分叉：step4e（selinux_hide 5.4 后移）对 v2.3.0 只做 `selinux_state.status_lock/status_page` → `selinux_state.ss->*` 的字段重映射（以 `sidtab_destroy(backup->sidtab)` 为 v2.3.0 判别特征），step4g（原生类型 oracle 过滤）在检测到 `KSU_SELINUX_HIDE_RUNTIME` 时跳过（运行时 hook 不安装，过滤无意义）；4. `scripts/preflight.sh` 的 `su_mount_ns.c uses do_mount` 检查改为匹配 `ksu_make_root_private`（v2.3.0 改走 `compat/root_mount.h`，5.4 走 `KSU_LEGACY_ROOT_MOUNT` → `do_mount`，仍依赖 `EXPORT_SYMBOL(do_mount)`）；5. 其余脚本对 v2.3.0 锚点全部照旧命中：`core/init.c` 的 `allow_shell=false→true`、`supercall/perm.c` 的 `allowed_for_su` uid 2000、`patch_fsu_inline_sucompat.py`（basename 匹配 + fd-exec）、susfs-setup 其余步骤、susfs-version（v2.4.0 wire）、susfs-uname-proc、ksu-su-fallback、sched-tune、venus-tune（v01–v04 + MGLRU）、stability-tune 五项均 apply 通过；6. README 顶部两处仍写 `v2.0.2` 的版本引用同步改为 `v2.1.1`（ak3-susfs-22 / run124 现状），消除与 FixedInfo 记载不一致。
+测试结果：本地干跑（内核树 inline-exp-su-uid2000 @8a2881dc + FinaSU v2.3.0 + 全套 CI 脚本）各补丁步骤 EXIT=0；是否可编译/能否开机/Inline sucompat 与 SUSFS 路径隐藏是否正常，以本次触发的云端构建产物真机刷入为准（未验证前不宣称通过）。
+影响范围：仅此后构建的包；已刷 Boot 不受影响。管理器已是最新 v2.3.0（33493），内核侧切换到 v2.3.0 后需与之配对验证。
+
 > 格式：
 >
 > ```

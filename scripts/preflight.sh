@@ -461,7 +461,9 @@ chk "kernel has built-in SUSFS v2.x"    "grep -q 'obj-\$(CONFIG_KSU_SUSFS) += su
 chk "kernel_umount.c retargeted"         "grep -q 'ksu54_umount' '$SUDIR/feature/kernel_umount.c'"
 chk "susfs_def.h FinaSU aliases"         "grep -q 'susfs_set_current_proc_no_su' '$KDIR/include/linux/susfs_def.h'"
 chk "namespace.c exports do_mount"       "grep -q 'EXPORT_SYMBOL(do_mount)' '$KDIR/fs/namespace.c'"
-chk "su_mount_ns.c uses do_mount"        "grep -q 'do_mount' '$SUDIR/infra/su_mount_ns.c'"
+# v2.3.0 起 su_mount_ns.c 改调 compat/root_mount.h 的 ksu_make_root_private()
+# （5.4 走 KSU_LEGACY_ROOT_MOUNT -> do_mount，需要上面那条 EXPORT）。
+chk "su_mount_ns.c root-mount path"       "grep -q 'ksu_make_root_private\\|do_mount' '$SUDIR/infra/su_mount_ns.c' && grep -q 'ksu_make_root_private' '$SUDIR/compat/root_mount.h'"
 chk "rules.c destroy-old guarded"         "grep -q 'ksu54_rules_fix' '$SUDIR/selinux/rules.c'"
 chk "rules.c status_update guarded"       "grep -q 'ksu54_status_guard' '$SUDIR/selinux/rules.c'"
 chk "rules.c AVC reset seqno pinned"      "grep -q 'ksu54_reset_seqno' '$SUDIR/selinux/rules.c' || ! grep -q 'reset_avc_cache(pol->latest_granting)' '$SUDIR/selinux/rules.c'"
