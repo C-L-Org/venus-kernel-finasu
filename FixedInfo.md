@@ -1,6 +1,13 @@
 # 更新日志-修复方案-测试结果汇总
-
 > 本文件是**唯一的更新日志场地**：以后每次修复 / 改动 / 实测结论都按下面的格式**加到最前面**（最新的在最上面，倒序），README 不再记录历史。
+
+### 5.4 自做 SELinux 隐藏：启用 FinaSU selinux_hide（SUSFS 2.4 内核侧 hide）+ 对齐上游 dev
+时间：20270101
+修复内容及改动：1. 上游 dev（`2348cf0`，FinaSU v2.3.1-dev）只给 5.4 legacy 布局补了 disabled-state ABI（`kernel/compat/selinux_hide_abi.c`：`ksu_selinux_hide_running` 恒 false、`my_write_*` 返回 `-EOPNOTSUPP`），管理器仍显示「SELinux 隐藏不支持此内核」；本条目为在 5.4 + SUSFS 2.4.0 上真正启用隐藏而自做，新增 `scripts/susfs-setup.sh` **step4f**（仅当检测到 SUSFS 2.4 的 SELinux hooks：`handle_sel_write_context` / `ksu_selinux_hide_running` / `handle_selinux_setprocattr` 且 `compat/legacy.mk` 存在时生效）；2. `compat/legacy.mk`：legacy（`policy_mutex` 缺失）SELinux 分支不再 `filter-out feature/selinux_hide.o`（这样 Kbuild 也不会编 `compat/selinux_hide_abi.o`），`-DKSU_LEGACY_SELINUX` 等 5.4 探测宏保持不动；3. `feature/selinux_hide.h`：legacy 的 inline 空壳条件由 `KSU_LEGACY_SELINUX || KSU_NO_LSM_HOOKS` 缩小到仅 `KSU_NO_LSM_HOOKS`，让真正的 `ksu_selinux_hide_init/exit` 与 feature handler 编译进来；4. `feature/selinux_hide.c` 5.4 编译适配：`selinux_state.status_lock/status_page` → `selinux_state.ss->*`；`ksu_selinux_hide_enable()` 的 `backup_sepolicy` 门槛移入 `#else`（运行时 hook 分支）——SUSFS 2.4 内核侧 hide 不需要备份策略，使开关可返回 0 并置 `ksu_selinux_hide_running=true`；`drop_backup_if_unused()` 去掉 5.7+ `sidtab_destroy/kfree`；`Caveat: Mutates scontext` 起整段 5.7+ policydb/sidtab 内部实现用 `#ifdef KSU_SELINUX_HIDE_RUNTIME` 包起来，并在文件尾追加 `#ifndef KSU_SELINUX_HIDE_RUNTIME` 的 5.4 回退实现（`security_context_to_sid_with_policy` / `security_sid_to_context_with_policy` / `security_compute_av_user_with_policy` / `security_context_to_sid_live`，复用 5.4 内核 `security_*` 服务）；5. 之后管理器应能看到 selinux_hide 功能并开关，开启即走 `security/selinux/{selinuxfs.c,hooks.c}` 的 `ksu_selinux_hide_running` 判断切到 SUSFS 内核侧实现（`susfs_sel_write_context/access`、`susfs_selinux_setprocattr`）。
+测试结果：本地对上游 dev 源码干跑本次新增 patch 三点全部命中、`bash -n scripts/susfs-setup.sh` 通过、指令配平 29/29；已在新分支 `feature/selinux-hide-54-from-dev`（commit `a2b96a6`）触发云端构建（`ksu_ref=dev`，run 53157955834，进行中）；编译/开机/隐藏实际效果以构建产物刷入真机为准，**未验证前不宣称可用**。
+影响范围：仅该分支与之后由此构建的测试包；`main`（ak3-susfs-22 / FinaSU v2.1.1）不受影响。启用后 5.4 上 `selinux_hide` 的运行时 hook 路径（`KSU_SELINUX_HIDE_RUNTIME`）在本组合下仍不编译，隐藏完全交给 SUSFS 2.4 内核侧实现。
+
+
 
 ### 适配 FinaSU v2.3.0（大改：SUSFS 2.4 内核侧 hide + 5.4 legacy 兼容层）
 时间：20270101
