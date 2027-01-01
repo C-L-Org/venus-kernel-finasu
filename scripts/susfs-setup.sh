@@ -458,6 +458,148 @@ print("selinux_hide.c: status_lock/status_page remapped to selinux_state.ss->*")
 SIHEOF
 fi
 fi
+echo "=== [SUSFS] step4f:5.4 kernel-side SELinux hide (real selinux_hide on SUSFS2.4) ==="
+if [ -f "$SUDIR/compat/legacy.mk" ] \
+   && grep -q 'filter-out feature/selinux_hide.o' "$SUDIR/compat/legacy.mk" \
+   && grep -q 'handle_sel_write_context' security/selinux/selinuxfs.c \
+   && grep -q 'ksu_selinux_hide_running' security/selinux/selinuxfs.c \
+   && grep -q 'handle_selinux_setprocattr' security/selinux/hooks.c; then
+python3 - <<'K54HIDEEOF'
+import io, sys
+LM = "KernelSU/kernel/compat/legacy.mk"
+HH = "KernelSU/kernel/feature/selinux_hide.h"
+SC = "KernelSU/kernel/feature/selinux_hide.c"
+
+# 1) legacy.mk: keep feature/selinux_hide.o in the legacy (policy_mutex)
+#    SELinux branch; SUSFS2.4 kernel-side hooks need ksu_selinux_hide_*.
+s = io.open(LM, encoding="utf-8").read()
+if "ksu54_hide54_filter" not in s:
+    key = "else ifeq ($(shell grep -qw policy_mutex"
+    i = s.find(key)
+    if i < 0:
+        sys.exit("hide54: legacy.mk policy_mutex branch not found")
+    target = "kernelsu-objs := $(filter-out feature/selinux_hide.o,$(kernelsu-objs))"
+    k = s.find(target, i)
+    if k < 0:
+        sys.exit("hide54: legacy.mk selinux_hide filter-out not found")
+    s = (s[:k]
+         + "# ksu54_hide54_filter: keep feature/selinux_hide.o (SUSFS2.4 kernel-side hide on 5.4)\n"
+         + s[k + len(target):])
+    io.open(LM, "w", encoding="utf-8").write(s)
+    print("legacy.mk: feature/selinux_hide.o kept on legacy SELinux")
+else:
+    print("legacy.mk: hide54 filter patch already applied")
+
+# 2) selinux_hide.h: legacy inline stubs must not hide the real functions.
+s = io.open(HH, encoding="utf-8").read()
+old = "#if defined(KSU_LEGACY_SELINUX) || defined(KSU_NO_LSM_HOOKS)"
+if old in s:
+    s = s.replace(old, "#if defined(KSU_NO_LSM_HOOKS) /* ksu54_hide54: legacy SELinux compiles real selinux_hide */", 1)
+    io.open(HH, "w", encoding="utf-8").write(s)
+    print("selinux_hide.h: legacy stub guard now only KSU_NO_LSM_HOOKS")
+else:
+    print("selinux_hide.h: legacy stub guard already changed")
+
+# 3) selinux_hide.c: 5.4 compile fixes
+s = io.open(SC, encoding="utf-8").read()
+if "ksu54_hide54" not in s:
+    # 5.4 hangs status_lock/status_page off selinux_state.ss
+    s = s.replace("selinux_state.status_lock", "selinux_state.ss->status_lock")
+    s = s.replace("selinux_state.status_page", "selinux_state.ss->status_page")
+
+    # enable(): the backup sepolicy gate only applies to the runtime-hook path.
+    old_en = '''    if (!backup_sepolicy) {
+        pr_err("no backup sepolicy available, please save feature and reboot to retry!\\n");
+        return -EAGAIN;
+    }
+#ifndef KSU_SELINUX_HIDE_RUNTIME
+    if (!IS_ENABLED(KSU_SUSFS_HAS_TYPE_REGISTRATION))
+        ksu_selinux_hide_keep_backup = true;
+    return 0;
+#else'''
+    new_en = '''#ifndef KSU_SELINUX_HIDE_RUNTIME /* ksu54_hide54: SUSFS2.4 kernel-side hide needs no backup sepolicy */
+    if (!IS_ENABLED(KSU_SUSFS_HAS_TYPE_REGISTRATION))
+        ksu_selinux_hide_keep_backup = true;
+    return 0;
+#else
+    if (!backup_sepolicy) {
+        pr_err("no backup sepolicy available, please save feature and reboot to retry!\\n");
+        return -EAGAIN;
+    }
+'''
+    if old_en not in s:
+        sys.exit("hide54: enable() anchor not found")
+    s = s.replace(old_en, new_en, 1)
+
+    # drop_backup_if_unused(): 5.4 shim policy owns no sidtab
+    old_drop = '''        synchronize_rcu();
+        sidtab_destroy(backup->sidtab);
+        kfree(backup->sidtab);
+        ksu_destroy_sepolicy(backup);
+'''
+    new_drop = '''        synchronize_rcu();
+        /* ksu54_hide54: 5.4 shim policy owns no sidtab */
+        ksu_destroy_sepolicy(backup);
+'''
+    if old_drop in s:
+        s = s.replace(old_drop, new_drop, 1)
+    else:
+        sys.exit("hide54: drop_backup sidtab block not found")
+
+    # 5.7+ policydb/sidtab internals are only used by the runtime-hook path.
+    marker = "/*\n * Caveat:  Mutates scontext.\n */"
+    idx = s.find(marker)
+    if idx < 0:
+        sys.exit("hide54: internals marker not found")
+    head, tail = s[:idx], s[idx:]
+    tail = ("#ifdef KSU_SELINUX_HIDE_RUNTIME /* ksu54_hide54: 5.7+ policydb/sidtab internals */\n"
+            + tail + "\n#endif /* ksu54_hide54 internals */\n")
+    ADD = r'''
+#ifndef KSU_SELINUX_HIDE_RUNTIME
+/* ksu54_hide54: Linux 5.4 fallbacks. On 5.4 + SUSFS2.4 the hide is done by
+ * SUSFS kernel-side hooks; these only satisfy compilation of the legacy
+ * runtime-hook helpers. Reuse the 5.4 in-kernel SELinux services. */
+static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
+                                               u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
+{
+    int rc;
+    (void)policy;
+    rc = security_context_to_sid_default(&selinux_state, scontext, scontext_len, sid, def_sid, gfp_flags);
+    if (orig_rc_p)
+        *orig_rc_p = rc;
+    if (orig_sid_p)
+        *orig_sid_p = rc ? SECSID_NULL : *sid;
+    return rc;
+}
+static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
+                                               u32 *scontext_len)
+{
+    (void)policy;
+    return security_sid_to_context(&selinux_state, sid, scontext, scontext_len);
+}
+static int security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, bool s_from_backup, u32 tsid,
+                                                bool t_from_backup, u16 tclass, struct av_decision *avd)
+{
+    (void)policy;
+    (void)s_from_backup;
+    (void)t_from_backup;
+    security_compute_av_user(&selinux_state, ssid, tsid, tclass, avd);
+    return 0;
+}
+static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
+{
+    return security_context_to_sid(&selinux_state, scontext, scontext_len, sid, GFP_KERNEL);
+}
+#endif
+'''
+    io.open(SC, "w", encoding="utf-8").write(head + tail + ADD)
+    print("selinux_hide.c: 5.4 kernel-side hide patch applied")
+else:
+    print("selinux_hide.c: hide54 patch already applied")
+K54HIDEEOF
+else
+  echo "step4f: kernel-side SELinux hide hooks not matched, skipped"
+fi
 echo "=== [SUSFS] step4g: native-type oracle filter (snapshot pre-KSU policy types) ==="
 # 春秋/DirtySepolicy 的 context oracle 探测：KSU 注入的 type（含随机化后的 ksu_file、ksu 域）
 # 在原生 policy 里根本不存在 -> 三个 write 入口一律按"不存在"返回 -EINVAL。
