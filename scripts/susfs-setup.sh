@@ -600,6 +600,28 @@ K54HIDEEOF
 else
   echo "step4f: kernel-side SELinux hide hooks not matched, skipped"
 fi
+echo "=== [SUSFS] step4f2: spoof /sys/fs/selinux/access seqno=1 (stock) on 5.4 hide path ==="
+if grep -q 'susfs_sel_write_access' security/selinux/selinuxfs.c \
+   && grep -q 'susfs_security_compute_av_user(ssid, tsid, tclass, &avd);' security/selinux/selinuxfs.c; then
+python3 - <<'K54SEQEOF'
+import io
+P = 'security/selinux/selinuxfs.c'
+s = io.open(P, encoding='utf-8').read()
+if 'ksu54_hide54_seqno' in s:
+    print('selinuxfs.c: seqno spoof already applied')
+else:
+    old = 'susfs_security_compute_av_user(ssid, tsid, tclass, &avd);\n'
+    new = (old
+           + '\tavd.seqno = 1; /* ksu54_hide54_seqno: stock reads 1; KSU policy load bumps latest_granting */\n')
+    if old not in s:
+        raise SystemExit('hide54: selinuxfs susfs access anchor not found')
+    s = s.replace(old, new, 1)
+    io.open(P, 'w', encoding='utf-8').write(s)
+    print('selinuxfs.c: susfs_sel_write_access avd.seqno spoofed to 1')
+K54SEQEOF
+else
+  echo "step4f2: susfs_sel_write_access anchor not matched, skipped"
+fi
 echo "=== [SUSFS] step4g: native-type oracle filter (snapshot pre-KSU policy types) ==="
 # 春秋/DirtySepolicy 的 context oracle 探测：KSU 注入的 type（含随机化后的 ksu_file、ksu 域）
 # 在原生 policy 里根本不存在 -> 三个 write 入口一律按"不存在"返回 -EINVAL。

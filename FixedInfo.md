@@ -1,6 +1,12 @@
 # 更新日志-修复方案-测试结果汇总
 > 本文件是**唯一的更新日志场地**：以后每次修复 / 改动 / 实测结论都按下面的格式**加到最前面**（最新的在最上面，倒序），README 不再记录历史。
 
+### 5.4 自做 SELinux 隐藏：/access 返回的 seqno 归一化为 1（检测软件「Access seqno」项）
+时间：20270101
+修复内容及改动：启用 SUSFS 2.4 内核侧 hide 后，检测软件的 SELinux 上下文检查多出「Access seqno」项。原因：`/sys/fs/selinux/access` 返回的最后一个字段 seqno 取自 `policydb.latest_granting`，KSU 注入策略后它自增到 4（root 实测 `0 ffffffff 0 ffffffff 4 0`），而 stock 读到的是 1（FinaSU runtime hook 路径的 `my_write_access()` 里本来就有 `avd.seqno = 1;` 归一化，SUSFS 内核侧 `susfs_sel_write_access()` 没有做）。`scripts/susfs-setup.sh` 新增 **step4f2**：在 `security/selinux/selinuxfs.c` 的 `susfs_sel_write_access()` 调用 `susfs_security_compute_av_user(...)` 之后插入 `avd.seqno = 1;`（幂等，marker `ksu54_hide54_seqno`）。
+测试结果：本地对 dry 树干跑命中，diff 确认插在 `susfs_sel_write_access` 的 compute 调用之后；尚未重新构建/刷机验证。
+影响范围：仅 uid>=10000 且开启 SELinux 隐藏时 `/sys/fs/selinux/access` 返回的 seqno 字段；其它 SELinux 接口不变。
+
 ### 5.4 自做 SELinux 隐藏：启用 FinaSU selinux_hide（SUSFS 2.4 内核侧 hide）+ 对齐上游 dev
 时间：20270101
 修复内容及改动：1. 上游 dev（`2348cf0`，FinaSU v2.3.1-dev）只给 5.4 legacy 布局补了 disabled-state ABI（`kernel/compat/selinux_hide_abi.c`：`ksu_selinux_hide_running` 恒 false、`my_write_*` 返回 `-EOPNOTSUPP`），管理器仍显示「SELinux 隐藏不支持此内核」；本条目为在 5.4 + SUSFS 2.4.0 上真正启用隐藏而自做，新增 `scripts/susfs-setup.sh` **step4f**（仅当检测到 SUSFS 2.4 的 SELinux hooks：`handle_sel_write_context` / `ksu_selinux_hide_running` / `handle_selinux_setprocattr` 且 `compat/legacy.mk` 存在时生效）；2. `compat/legacy.mk`：legacy（`policy_mutex` 缺失）SELinux 分支不再 `filter-out feature/selinux_hide.o`（这样 Kbuild 也不会编 `compat/selinux_hide_abi.o`），`-DKSU_LEGACY_SELINUX` 等 5.4 探测宏保持不动；3. `feature/selinux_hide.h`：legacy 的 inline 空壳条件由 `KSU_LEGACY_SELINUX || KSU_NO_LSM_HOOKS` 缩小到仅 `KSU_NO_LSM_HOOKS`，让真正的 `ksu_selinux_hide_init/exit` 与 feature handler 编译进来；4. `feature/selinux_hide.c` 5.4 编译适配：`selinux_state.status_lock/status_page` → `selinux_state.ss->*`；`ksu_selinux_hide_enable()` 的 `backup_sepolicy` 门槛移入 `#else`（运行时 hook 分支）——SUSFS 2.4 内核侧 hide 不需要备份策略，使开关可返回 0 并置 `ksu_selinux_hide_running=true`；`drop_backup_if_unused()` 去掉 5.7+ `sidtab_destroy/kfree`；`Caveat: Mutates scontext` 起整段 5.7+ policydb/sidtab 内部实现用 `#ifdef KSU_SELINUX_HIDE_RUNTIME` 包起来，并在文件尾追加 `#ifndef KSU_SELINUX_HIDE_RUNTIME` 的 5.4 回退实现（`security_context_to_sid_with_policy` / `security_sid_to_context_with_policy` / `security_compute_av_user_with_policy` / `security_context_to_sid_live`，复用 5.4 内核 `security_*` 服务）；5. 之后管理器应能看到 selinux_hide 功能并开关，开启即走 `security/selinux/{selinuxfs.c,hooks.c}` 的 `ksu_selinux_hide_running` 判断切到 SUSFS 内核侧实现（`susfs_sel_write_context/access`、`susfs_selinux_setprocattr`）。
