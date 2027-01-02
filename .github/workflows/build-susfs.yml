@@ -30,6 +30,19 @@ on:
         required: false
         default: true
         type: boolean
+      selftest_module:
+        description: 'Also build nekocl_selftest.ko (kernel module capability self-test) and add it to the artifact'
+        required: false
+        default: false
+        type: boolean
+      neko_ver_override:
+        description: 'Override LOCALVERSION suffix (e.g. qgki-nekocl101130) so the rebuilt module matches an existing kernel vermagic'
+        required: false
+        default: ''
+      fina_su_commit:
+        description: 'Optional FinaSU commit sha to pin after cloning the branch/tag'
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -70,6 +83,10 @@ jobs:
           rm -rf kernel/KernelSU
           git clone --depth 1 --branch "$FINASU_TAG" \
             https://github.com/LyraVoid/FinaSU.git kernel/KernelSU
+          if [ -n "${{ inputs.fina_su_commit }}" ]; then
+            git -C kernel/KernelSU fetch --depth 1 origin "${{ inputs.fina_su_commit }}"
+            git -C kernel/KernelSU checkout -q FETCH_HEAD
+          fi
           echo "FinaSU HEAD: $(git -C kernel/KernelSU rev-parse --short HEAD)"
           # venus: allow shell (uid 2000) su — FinaSU release defaults allow_shell=false,
           # which blocks 'adb shell su' entirely (allowlist never grants shell).
@@ -256,6 +273,13 @@ jobs:
           fi
           bash "$SCRIPT" "$PWD/kernel"
 
+      - name: Inject NekoCL module self-test into kernel tree
+        if: ${{ inputs.selftest_module == true }}
+        run: |
+          cp ci/nekocl-selftest/nekocl_selftest.c kernel/drivers/misc/nekocl_selftest.c
+          grep -q 'nekocl_selftest.o' kernel/drivers/misc/Makefile || \
+            echo 'obj-m += nekocl_selftest.o' >> kernel/drivers/misc/Makefile
+          tail -3 kernel/drivers/misc/Makefile
       - name: Build kernel
         run: |
           cd kernel
@@ -283,7 +307,10 @@ jobs:
           fi
 
           # 内核版本后缀：5.4.302-qgki-nekocl<MMDD><run_number>
-          NEKO_VER="qgki-nekocl$(date +%-m%d)${GITHUB_RUN_NUMBER}"
+          NEKO_VER="${{ inputs.neko_ver_override }}"
+          if [ -z "$NEKO_VER" ]; then
+            NEKO_VER="qgki-nekocl$(date +%-m%d)${GITHUB_RUN_NUMBER}"
+          fi
           echo "NEKO_VER=$NEKO_VER" >> $GITHUB_ENV
           echo "kernel localversion: -$NEKO_VER"
 
@@ -436,7 +463,28 @@ jobs:
           cp kernel/out/.config artifact/kernel.config
           (cd artifact && sha256sum Image > Image.sha256)
           strings artifact/Image | grep -m3 'Linux version' || true
-
+      - name: Build NekoCL module self-test
+        if: ${{ inputs.selftest_module == true }}
+        run: |
+          cd kernel
+          export PATH="/usr/lib/ccache:$TCBIN:$PATH"
+          export ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1
+          export CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
+          export OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf
+          make -j$(nproc) O=out LOCALVERSION="-$NEKO_VER" \
+            KSU_REQUIRE_PREINIT=1 \
+            KSU_SECOND_SIGNATURE_RELEASE=1 \
+            KSU_EXPECTED_SIZE2=716 \
+            KSU_EXPECTED_HASH2=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458 \
+            modules 2>&1 | tee /tmp/modules.log
+          KO=out/drivers/misc/nekocl_selftest.ko
+          test -s "$KO"
+          cp "$KO" ../artifact/nekocl_selftest.ko
+          cp ../ci/nekocl-selftest/nekocl_selftest.sh ../artifact/nekocl_selftest.sh
+          chmod 755 ../artifact/nekocl_selftest.sh
+          echo "=== module vermagic ==="
+          strings "$KO" | grep -m1 'vermagic=' || true
+          ls -l ../artifact/
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
